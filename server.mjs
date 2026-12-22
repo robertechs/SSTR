@@ -28,7 +28,7 @@ const routes = [
 ];
 const root = fileURLToPath(new URL(".", import.meta.url));
 const port = Number(process.env.PORT || 5174);
-config({ path: ".env.development.local", quiet: true });
+config({ path: [".env.development.local", ".env"], quiet: true });
 
 async function callApi(req, res) {
   const pathname = new URL(req.url, "http://localhost").pathname;
@@ -101,5 +101,5 @@ createServer(async (req, res) => {
   }
 }).listen(port, "127.0.0.1", () => {
   console.log("SSTR running at http://127.0.0.1:" + port + "/supply");
-  startWalletWatcher();
+  if (!process.env.DEV_WALLET) startWalletWatcher();
 });

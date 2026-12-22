@@ -706,7 +706,40 @@ function chartView() {
     )
   );
 }
+let feeFeed = { enabled: false, orders: [] };
+let feeBusy = false, feeError = false;
+async function refreshFees() {
+  if (feeBusy || $("#main")?.dataset.page !== "orders" || document.hidden) return;
+  feeBusy = true;
+  try {
+    const response = await fetch("/api/fee-orders", { signal: AbortSignal.timeout(6000) });
+    if (!response.ok) throw Error();
+    const next = await response.json();
+    if (!Array.isArray(next.orders)) throw Error();
+    if (!feeError && JSON.stringify(next) === JSON.stringify(feeFeed)) return;
+    feeFeed = next;
+    feeError = false;
+  } catch {
+    if (feeError) return;
+    feeError = true;
+  } finally {
+    feeBusy = false;
+  }
+  const section = $(".live-orders");
+  if (section) section.outerHTML = liveOrders();
+}
+setInterval(refreshFees, 5000);
+document.addEventListener("visibilitychange", refreshFees);
+
 const walletStages = {
+  fee_claiming: ["Claiming creator fees", "Waiting for Solana finality"],
+  fee_ready: ["Funding transfer", "Preparing the Solana transfer"],
+  fee_sending: ["Sending funds", "Waiting for Solana finality"],
+  fee_funded: ["Transfer confirmed", "Creator fees sent to a new wallet"],
+  fee_claim_failed: ["Claim unsuccessful", "No funds transferred"],
+  fee_transfer_failed: ["Transfer failed", "Awaiting review"],
+  fee_claim_review: ["Checking claim", "Waiting for transaction history"],
+  fee_transfer_review: ["Checking transfer", "Waiting for transaction history"],
   transfer_pending: ["Funding transfer", "Preparing the Solana transfer"],
   transfer_submitted: ["Sending funds", "Dev wallet → bond purchase"],
   transfer_failed: ["Transfer failed", "Waiting for wallet retry"],
@@ -716,16 +749,18 @@ const walletStages = {
 };
 function walletOrderCard(order) {
   const stage = walletStages[order.stage] || walletStages.transfer_pending;
-  const done = order.stage === "completed";
-  const failed = order.stage === "transfer_failed";
-  return `<article class="wallet-order${done ? " is-complete" : ""}${failed ? " is-failed" : ""}" data-wallet-order="${order.id}" data-stage="${order.stage}">
+  const fee = order.stage.startsWith("fee_");
+  const done = order.stage === "completed" || order.stage === "fee_funded";
+  const amount = fee && order.amount ? (order.amount / 1e9).toLocaleString("en-US", { maximumFractionDigits: 9 }) + " SOL" : "";
+  const failed = order.stage.endsWith("_failed") || order.stage.endsWith("_review");
+  return `<article class="wallet-order${done ? " is-complete" : ""}${failed ? " is-failed" : ""}" data-wallet-order="${escapeHtml(order.id)}" data-stage="${escapeHtml(order.stage)}">
     <div class="wallet-order-head"><span class="wallet-ref">${escapeHtml(order.reference)}</span><strong>Bonds → GP → Santa hat</strong></div>
-    <div class="wallet-route"><span>Dev fees</span><i></i><span>Jagex bonds</span></div>
+    <div class="wallet-route"><span>Dev fees</span><i></i><span>${fee ? "Funding wallet" : "Jagex bonds"}</span></div>
     <div class="wallet-process"><div class="wallet-line"><span class="wallet-node is-done"></span><b></b><span class="wallet-loader"></span><b></b><span class="wallet-node${done ? " is-done" : ""}"></span></div>
       <strong class="wallet-stage-title">${stage[0]}</strong><p>${stage[1]}</p>
-      <span class="wallet-countdown">${order.stage === "collecting_hat" ? "Waiting for purchase confirmation" : done && order.targetAccount ? "1 hat → " + escapeHtml(order.targetAccount) : ""}</span>
+      <span class="wallet-countdown">${fee ? amount : order.stage === "collecting_hat" ? "Waiting for purchase confirmation" : done && order.targetAccount ? "1 hat → " + escapeHtml(order.targetAccount) : ""}</span>
     </div>
-    <div class="wallet-order-foot"><span>${order.transactionSignature ? "Transfer submitted" : "Awaiting transfer"}</span>${order.transactionSignature ? '<a href="https://solscan.io/tx/' + encodeURIComponent(order.transactionSignature) + '" target="_blank" rel="noopener">View on Solscan ↗</a>' : ""}</div>
+    <div class="wallet-order-foot"><span>${fee && done ? "Transfer confirmed" : failed ? "Awaiting review" : order.transactionSignature ? "Transfer submitted" : "Awaiting transfer"}</span>${order.transactionSignature ? '<a href="https://solscan.io/tx/' + encodeURIComponent(order.transactionSignature) + '" target="_blank" rel="noopener">View on Solscan ↗</a>' : ""}</div>
   </article>`;
 }
 const BOND_GP = 136_140_931;
@@ -745,8 +780,18 @@ function bondRate() {
     "</div>"
   );
 }
+function liveOrders() {
+  const orders = [...feeFeed.orders, ...ledgerState.orders.filter(order => order.local)];
+  const warning = feeError ? '<p class="note" role="status">Fee history unavailable. Retrying…</p>' : "";
+  const detail = "At $252 or more in creator fees, the full SOL claim goes to a new wallet. The link shows the funding transfer.";
+  const content = orders.length
+    ? '<div class="wallet-orders">' + orders.map(walletOrderCard).join("") + '</div><p class="note wallet-note">' + detail + '</p>'
+    : '<div class="empty wallet-empty"><span class="wallet-loader"></span><p>' +
+      (feeFeed.enabled ? "Waiting for the next fee conversion" : "No fee conversions yet") +
+      '</p><small>' + detail + '</small></div>';
+  return frame("Live Fee Conversion", warning + content, "", "live-orders");
+}
 function ordersView() {
-  const localOrders = ledgerState.orders.filter((order) => order.local);
   const hatBonds = bondsForGp(Math.max(0, HAT_GP - funds));
   return (
     frame(
@@ -757,11 +802,9 @@ function ordersView() {
         ["target", "Santa hat price", "3.56B gp", "recorded collection purchase"],
         ["lock", "Grand Exchange tax", "0%", "bonds keep the full sale price"],
       ]) + bondRate(),
-      "Fees are automatically sent from the dev wallet and swapped into Jagex bonds. The agent then takes those bonds into the game, sells them on the Grand Exchange for gp, and uses that gp to acquire the 2002 Santa hat. It runs the whole path by itself.",
+      "Creator fees fund the bond strategy. Live Fee Conversion tracks SOL transfers. The collection ledger records purchases separately.",
     ) +
-    frame("Live Fee Conversion", localOrders.length
-      ? '<div class="wallet-orders">' + localOrders.map(walletOrderCard).join("") + '</div><p class="note wallet-note">Fees are automatically sent from the dev wallet. The agent then buys bonds, converts them to gp, and uses that gp to acquire the 2002 Santa hat. Bond sales are exempt from the 2% GE tax.</p>'
-      : '<div class="empty wallet-empty"><span class="wallet-loader"></span><p>Watching for the next bond purchase</p><small>Fees are automatically sent from the dev wallet, then the agent buys the bonds, converts them to gp, and acquires the hat by itself.</small></div>', "", "live-orders")
+    liveOrders()
   );
 }
 function aboutView() {
@@ -960,6 +1003,7 @@ function render(refresh = false) {
     <div class="heading-text"><h1>${title}</h1>${isHome ? "" : "<h2>" + subtitle + "</h2>"}</div>
     <div class="quick">${headerTools}<a class="btn" href="${wiki}" target="_blank" rel="noopener">Wiki ↗</a></div>
   </div>${views[route]()}`;
+  if (route === "orders") refreshFees();
   if (keptVideo) $(".hero-video")?.replaceWith(keptVideo);
   if (route === "strategy") {
     const mode = refresh && previousMode ? Number(previousMode) : Number(key === "item");
