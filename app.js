@@ -614,6 +614,13 @@ function itemFacts(mode, exact = false) {
   const amount = (value) => (exact ? num(value) : gp(value)) + " gp";
   const guideAmount = guideReady ? amount(price) : "…";
   const collectionValue = guideReady ? amount(held * price) : "…";
+  // Price unlogged hats at the recorded average without changing the purchase ledger.
+  const recordedHats = Number(ledgerState.summary.hats);
+  const recordedSpend = Number(ledgerState.summary.spentGp);
+  const estimating = held > recordedHats;
+  const totalSpend = estimating && recordedHats > 0
+    ? Math.round(held * recordedSpend / recordedHats)
+    : recordedSpend;
   const cards = mode
     ? [
         ["hat", "Item ID", "1050", "Santa hat", "about"],
@@ -632,7 +639,9 @@ function itemFacts(mode, exact = false) {
         ["treasure", "Collection Value", collectionValue, "At guide price", "accounts"],
         ["stack", "Supply Owned", green(ownedSupply()), "estimated hats held", "supply"],
         ["tag", "Avg. Cost per Hat", amount(costPerHat), "Recorded purchases", "acquisitions"],
-        ["receipt", "Total Spent", amount(ledgerState.summary.spentGp), "Recorded purchases", "acquisitions"],
+        ["receipt", estimating ? "Est. Total Spent" : "Total Spent",
+          estimating && !recordedHats ? "…" : amount(totalSpend),
+          estimating ? num(held) + " × avg. cost per hat" : "Recorded purchases", "acquisitions"],
         ["users", "Accounts", num(accounts.length), "Registered characters", "accounts"],
       ];
   const cardIcon = (name) =>
