@@ -547,7 +547,7 @@ function proofView(id) {
   );
 }
 function setupBuys() {}
-const tokenCa = "";
+const tokenCa = "6roJuwpYH814rXR3igX3sfGruKh29URbXQdYpmyPpump";
 const wiki = "https://runescape.wiki/w/Santa_hat";
 const exchangeWiki = "https://runescape.wiki/w/Exchange:Santa_hat";
 const source = "https://secure.runescape.com/m=itemdb_rs/api/graph/1050.json";
