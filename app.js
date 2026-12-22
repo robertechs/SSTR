@@ -706,30 +706,110 @@ function chartView() {
     )
   );
 }
+function isFeePreview() {
+  return ["/", "/orders", "/orders/"].includes(location.pathname)
+    && new URLSearchParams(location.search).has("secretexample");
+}
+
 let feeFeed = { enabled: false, orders: [] };
-let feeBusy = false, feeError = false;
+let feeBusy = false, feeError = false, feeCheckedAt = null, feeProblem = "";
 async function refreshFees() {
   if (feeBusy || $("#main")?.dataset.page !== "orders" || document.hidden) return;
   feeBusy = true;
+  const preview = isFeePreview();
+  const check = $(".fee-check");
+  if (check) check.disabled = true;
+  feeProblem = "";
+  const previousError = feeError;
+  let changed = false;
   try {
-    const response = await fetch("/api/fee-orders", { signal: AbortSignal.timeout(6000) });
-    if (!response.ok) throw Error();
+    const response = await fetch(preview ? "/api/fee-orders?check=1" : "/api/fee-orders", {
+      signal: AbortSignal.timeout(6000), cache: "no-store",
+    });
     const next = await response.json();
-    if (!Array.isArray(next.orders)) throw Error();
-    if (!feeError && JSON.stringify(next) === JSON.stringify(feeFeed)) return;
+    if (!response.ok || typeof next.enabled !== "boolean" || !Array.isArray(next.orders)) {
+      feeProblem = next.reason;
+      throw Error();
+    }
+    changed = JSON.stringify(next) !== JSON.stringify(feeFeed);
     feeFeed = next;
     feeError = false;
   } catch {
-    if (feeError) return;
     feeError = true;
   } finally {
     feeBusy = false;
+    feeCheckedAt = new Date();
+    const button = $(".fee-check");
+    if (button) button.disabled = false;
   }
+  const status = $(".fee-connection");
+  if (status) status.innerHTML = feeConnection();
   const section = $(".live-orders");
-  if (section) section.outerHTML = liveOrders();
+  if (section && !isFeePreview() && (changed || previousError !== feeError)) section.outerHTML = liveOrders();
 }
 setInterval(refreshFees, 5000);
 document.addEventListener("visibilitychange", refreshFees);
+
+function feeConnection() {
+  const connected = feeCheckedAt && !feeError && feeFeed.enabled;
+  const label = !feeCheckedAt ? "Checking…" : feeError ? "Read failed" : connected ? "Connected" : "Not configured";
+  const issues = {
+    settings: "Check both public Supabase variables in Vercel and redeploy.",
+    access: "Check the publishable key and SELECT access to sstr_fee_feed.",
+    table: "Check that sstr_fee_feed exists in this Supabase project.",
+  };
+  const count = feeFeed.orders.length;
+  const description = !feeCheckedAt ? "Reading the live fee feed…" :
+    feeError ? issues[feeProblem] || "Could not read the public fee feed. Retrying in 5 seconds." :
+    connected ? "Read sstr_fee_feed successfully · " + count + (count === 1 ? " live order returned" : " live orders returned") :
+    "Set the Supabase URL and publishable key in Vercel Production, then redeploy.";
+  return '<strong class="' + (connected ? 'is-online' : feeCheckedAt ? 'is-offline' : '') + '">Supabase · ' + label +
+    '</strong><span>' + description + '</span>' +
+    (feeCheckedAt ? '<small>Last check ' + feeCheckedAt.toLocaleTimeString("en-GB") + ' · Every 5s</small>' : "");
+}
+
+// Browser-only fixtures. They never enter feeFeed, the ledger or the database.
+const previewOrders = [
+  ["funded", 4481275620], ["sending", 4647253000], ["ready", 4350800000], ["claiming", null],
+  ["funded", 8712482000], ["transfer_review", 4594310000], ["claim_review", null],
+  ["transfer_failed", 5217691000], ["claim_failed", null],
+].map(([stage, amount], index) => ({
+  id: "demo-" + index, reference: "DEMO · SSTR-" + String(9 - index).padStart(4, "0"),
+  stage: "fee_" + stage, amount, demo: true,
+}));
+const previewFilters = {
+  All: () => true,
+  "In progress": order => ["fee_claiming","fee_ready","fee_sending"].includes(order.stage),
+  Confirmed: order => order.stage === "fee_funded",
+  Review: order => /_(failed|review)$/.test(order.stage),
+  Empty: () => false,
+};
+let previewFilter = "All";
+function previewCards() {
+  const rows = previewOrders.filter(previewFilters[previewFilter]);
+  return rows.length ? '<div class="wallet-orders">' + rows.map(walletOrderCard).join("") + '</div>'
+    : '<div class="empty wallet-empty"><span class="wallet-loader"></span><p>Waiting for the next fee conversion</p>' +
+      '<small>At $252 or more in creator fees, the full SOL claim goes to a new wallet. The link shows the funding transfer.</small></div>';
+}
+function feePreview() {
+  const buttons = Object.keys(previewFilters).map(name =>
+    '<button type="button" class="btn" data-fee-filter="' + name + '" aria-pressed="' + (name === previewFilter) + '">' + name + '</button>').join("");
+  return '<section class="panel fee-preview-status"><div class="fee-connection" role="status">' + feeConnection() + '</div>' +
+    '<div class="fee-actions"><button type="button" class="btn fee-check">Check now</button><a class="btn" href="/orders">Exit preview</a></div>' +
+    '<p>This checks the website’s read access only. Run <code>npm run fees:check</code> on your Mac to check the worker setup.</p></section>' +
+    frame("Live Fee Conversion", '<div class="fee-fixtures"><p>Demo orders only. No funds move and no rows are saved.</p>' +
+      '<div class="fee-actions" role="group" aria-label="Filter examples">' + buttons + '</div></div>' +
+      '<div id="fee-examples">' + previewCards() + '</div>', "", "live-orders");
+}
+document.addEventListener("click", event => {
+  if (!isFeePreview()) return;
+  if (event.target.closest(".fee-check")) refreshFees();
+  const filter = event.target.closest("[data-fee-filter]");
+  if (!filter) return;
+  previewFilter = filter.dataset.feeFilter;
+  for (const button of $$("[data-fee-filter]")) button.setAttribute("aria-pressed", String(button === filter));
+  $("#fee-examples").innerHTML = previewCards();
+});
 
 const walletStages = {
   fee_claiming: ["Claiming creator fees", "Waiting for Solana finality"],
@@ -760,7 +840,7 @@ function walletOrderCard(order) {
       <strong class="wallet-stage-title">${stage[0]}</strong><p>${stage[1]}</p>
       <span class="wallet-countdown">${fee ? amount : order.stage === "collecting_hat" ? "Waiting for purchase confirmation" : done && order.targetAccount ? "1 hat → " + escapeHtml(order.targetAccount) : ""}</span>
     </div>
-    <div class="wallet-order-foot"><span>${fee && done ? "Transfer confirmed" : failed ? "Awaiting review" : order.transactionSignature ? "Transfer submitted" : "Awaiting transfer"}</span>${order.transactionSignature ? '<a href="https://solscan.io/tx/' + encodeURIComponent(order.transactionSignature) + '" target="_blank" rel="noopener">View on Solscan ↗</a>' : ""}</div>
+    <div class="wallet-order-foot"><span>${fee && done ? "Transfer confirmed" : failed ? "Awaiting review" : order.transactionSignature ? "Transfer submitted" : "Awaiting transfer"}</span>${order.demo && done ? '<span class="fee-example-link" title="Example only. No transaction was sent.">View on Solscan ↗</span>' : order.transactionSignature ? '<a href="https://solscan.io/tx/' + encodeURIComponent(order.transactionSignature) + '" target="_blank" rel="noopener">View on Solscan ↗</a>' : ""}</div>
   </article>`;
 }
 const BOND_GP = 136_140_931;
@@ -792,6 +872,7 @@ function liveOrders() {
   return frame("Live Fee Conversion", warning + content, "", "live-orders");
 }
 function ordersView() {
+  if (isFeePreview()) return feePreview();
   const hatBonds = bondsForGp(Math.max(0, HAT_GP - funds));
   return (
     frame(
@@ -881,6 +962,7 @@ function sectionState(key, account) {
   return { key, account: account ?? null };
 }
 function readLocationSection() {
+  if (isFeePreview()) return { key: "orders", account: null };
   const hashRoute = location.hash && !isInPageHash() ? location.hash.slice(1) : "";
   if (hashRoute) {
     const [key, person] = hashRoute.split("/");
@@ -914,6 +996,7 @@ function canonicalHref(key, account) {
 function syncAddress() {
   if (location.protocol === "file:") return;
   const { key, account } = currentSection();
+  if (key === "orders" && isFeePreview()) return;
   const next = canonicalHref(key, account);
   const current = location.pathname + location.search;
   if (current === next && (!location.hash || isInPageHash())) {
@@ -978,7 +1061,9 @@ function render(refresh = false) {
     return;
   }
   const route = key === "item" ? "strategy" : Object.hasOwn(views, key) ? key : "strategy";
-  const [label, title, subtitle] = pages[route];
+  const [label, title, subtitle] = route === "orders" && isFeePreview()
+    ? ["Orders", "Fee conversion preview", "Sample orders and live Supabase status"]
+    : pages[route];
   document.title = title.replace("&amp;", "&") + " | SSTR";
   $("#site-menu").innerHTML =
     '<p class="menu-heading">Menu</p>' +
