@@ -33,7 +33,9 @@ const signedPct = (value) => {
 };
 const supply = 100418,
   goal = 10042;
-let held = sum(accounts, 1),
+// Reported inventory includes purchases awaiting ledger details. Avoid counting them twice.
+const reportedHats = 3;
+let held = reportedHats,
   funds = sum(accounts, 2) * 1e6;
 let price = guide.at(-1)[1];
 let liveGuide = guide;
@@ -413,6 +415,7 @@ document.addEventListener("focusout", (event) => {
 });
 window.addEventListener("scroll", hideMemberTip, true);
 function accountView() {
+  const pending = held - sum(accounts, 1);
   return (
     frame(
       "",
@@ -438,7 +441,8 @@ function accountView() {
         ]),
         [1, 2, 3],
       ),
-      "Balances are updated by the agent after every trade.",
+      pending ? num(pending) + (pending === 1 ? " reported hat is" : " reported hats are") + " awaiting account details."
+        : "Balances are updated by the agent after every trade.",
     )
   );
 }
@@ -622,12 +626,12 @@ function itemFacts(mode, exact = false) {
         ["treasure", "Collection Value", collectionValue, "At guide price", "accounts"],
       ]
     : [
-        ["hat", "Hats Acquired", green(num(held)), "All accounts", "accounts"],
+        ["hat", "Hats Acquired", green(num(held)), "Reported total", "accounts"],
         ["chart", "Guide Price", gold(guideAmount), "Per Santa hat", "chart"],
         ["coins", "GP Reserve", amount(funds), "Gold on hand", "accounts"],
         ["treasure", "Collection Value", collectionValue, "At guide price", "accounts"],
         ["stack", "Supply Owned", green(ownedSupply()), "estimated hats held", "supply"],
-        ["tag", "Avg. Cost per Hat", amount(costPerHat), "Lifetime average", "acquisitions"],
+        ["tag", "Avg. Cost per Hat", amount(costPerHat), "Recorded purchases", "acquisitions"],
         ["receipt", "Total Spent", amount(ledgerState.summary.spentGp), "Recorded purchases", "acquisitions"],
         ["users", "Accounts", num(accounts.length), "Registered characters", "accounts"],
       ];
@@ -892,7 +896,7 @@ function aboutView() {
   const spent = ledgerState.summary.spentGp;
   const remaining = goal - held;
   const position = held
-    ? `${num(held)} ${held === 1 ? "hat" : "hats"} secured at an average of ${num(costPerHat)} gp, for ${gp(spent)} gp deployed. That is ${progress} of the ${num(goal)} target and ${ownedSupply()} estimated hats. Finishing needs another ${num(remaining)} ${remaining === 1 ? "hat" : "hats"}.`
+    ? `${num(held)} ${held === 1 ? "hat" : "hats"} reported in the collection. Recorded purchases total ${gp(spent)} gp. That is ${progress} of the ${num(goal)} target and ${ownedSupply()} estimated hats. Finishing needs another ${num(remaining)} ${remaining === 1 ? "hat" : "hats"}.`
     : `No hats have been secured yet. The campaign needs ${num(goal)} hats to reach its target, ${pct(goal, supply)} of the estimated supply. Recorded GP ready for purchases: ${gp(funds)} gp.`;
   return frame(
     "About This Strategy",
@@ -902,7 +906,7 @@ function aboutView() {
         '<li><strong>Fees buy aged accounts and bonds.</strong><p>Fees are automatically sent from the dev wallet, then swapped into buying aged accounts and Jagex bonds.</p></li>' +
         '<li><strong>Automation runs in game.</strong><p>Those aged accounts and bonds are then used in automation in the game.</p></li>' +
         '<li><strong>The agent converts bonds to gp.</strong><p>The agent converts the bonds to gp on the Grand Exchange. Bond sales keep the full price because bonds are exempt from the 2% GE tax.</p></li>' +
-        '<li><strong>The agent acquires the hat.</strong><p>The agent uses that gp to acquire the 2002 Santa hat. Every buy is listed on the Buys page.</p></li>' +
+        '<li><strong>The agent acquires the hat.</strong><p>The agent uses that gp to acquire the 2002 Santa hat. The Buys page lists recorded purchases.</p></li>' +
         '<li><strong>Every cleared offer raises the floor.</strong><p>Taking the cheapest hat makes the next one the buy price. The latest official guide is ' + (guideReady ? num(price) + " gp" : "…") + '; recorded purchases set our average cost.</p></li>' +
         '<li><strong>Held hats relist high.</strong><p>With ' + num(goal) + ' hats held, only ' + num(supply - goal) + ' of all Santa hats would be left in other hands.</p></li>' +
       '</ol></section>' +
@@ -917,7 +921,7 @@ function aboutView() {
       ["Measure", "Figure", "Basis"],
       [
         ["Target supply", num(goal), "our stated goal"],
-        ["Copies held", num(held), "logged buys"],
+        ["Copies held", num(held), "reported inventory"],
         ["Progress to target", progress, "derived"],
         ["Active float", num(supply), "our estimate, not official"],
         ["Share of supply held", ownedSupply(), "derived"],
@@ -929,7 +933,7 @@ function aboutView() {
       ],
       [1],
     ),
-    'Guide price comes from the <a href="/chart">Grand Exchange</a>. Hats, spending and average cost come from <a href="/acquisitions">our buys</a>. Supply and trading volume are estimates.',
+    'Guide price comes from the <a href="/chart">Grand Exchange</a>. Spending and average cost come from <a href="/acquisitions">our buys</a>. Supply and trading volume are estimates.',
   );
 }
 
@@ -1029,7 +1033,7 @@ function render(refresh = false) {
   applyLedger();
   const status = $("#ledger-status");
   if (status) status.textContent = ledgerState.summary.hats || ledgerState.orders.length ? "· Updates after every buy" : "· Awaiting first entry";
-  held = sum(accounts, 1);
+  held = Math.max(reportedHats, Number(ledgerState.summary.hats) || 0, sum(accounts, 1));
   funds = Number(ledgerState.summary.gp) || 0;
   progress = pct(held, goal, held > 0 && held < 6 ? 2 : 1);
   share = sharePct(held, supply);
