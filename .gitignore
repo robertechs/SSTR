@@ -1,0 +1,6 @@
+.vercel
+.env*
+node_modules/
+.local/
+agent-tools/
+.DS_Store
